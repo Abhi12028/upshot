@@ -1,0 +1,126 @@
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, protocol } from 'electron'
+import { execFile } from 'node:child_process'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import * as meetings from './meetings'
+import { Recorder } from './recorder'
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'nt', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }
+])
+
+let win: BrowserWindow | null = null
+let recorder: Recorder | null = null
+let dark = false
+
+/** Electron only learns the desktop's dark-mode setting ~0.5 s after launch on Linux, which paints a
+ *  light first frame. Asking the XDG portal directly takes ~20 ms. 1 = prefers dark. */
+function portalPrefersDark(): Promise<boolean | null> {
+  return new Promise((resolve) =>
+    execFile('gdbus', ['call', '--session', '--dest', 'org.freedesktop.portal.Desktop',
+      '--object-path', '/org/freedesktop/portal/desktop', '--method', 'org.freedesktop.portal.Settings.Read',
+      'org.freedesktop.appearance', 'color-scheme'], { timeout: 500 },
+      (err, out) => resolve(err ? null : /uint32 1\b/.test(out))))
+}
+
+/** Serves nt://audio/<id> with byte ranges, so the player can seek instantly. */
+function serveAudio(url: string, range: string | null): Response {
+  const id = new URL(url).pathname.slice(1)
+  const path = meetings.validId(id) ? join(meetings.dir(id), 'mixed.wav') : ''
+  if (!path || !existsSync(path)) return new Response('Not found', { status: 404 })
+  const size = statSync(path).size
+  const m = range ? /bytes=(\d*)-(\d*)/.exec(range) : null
+  const start = m ? (m[1] ? +m[1] : Math.max(0, size - +m[2])) : 0
+  const end = m && m[1] && m[2] ? Math.min(+m[2], size - 1) : size - 1
+  const body = Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream
+  const headers: Record<string, string> = {
+    'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1)
+  }
+  if (m) headers['Content-Range'] = `bytes ${start}-${end}/${size}`
+  return new Response(body, { status: m ? 206 : 200, headers })
+}
+
+async function stopRecording() {
+  if (!recorder) return null
+  const r = recorder
+  recorder = null
+  await r.stop()
+  return meetings.finish(r.id)
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1180, height: 760, minWidth: 820, minHeight: 520,
+    title: 'NotesTaker',
+    show: false, // shown on ready-to-show: no white flash on launch
+    autoHideMenuBar: true,
+    backgroundColor: dark ? '#161616' : '#fafaf9',
+    webPreferences: { preload: join(__dirname, '../preload/index.js') }
+  })
+  win.once('ready-to-show', () => win?.show())
+  const theme = () => (dark ? 'dark' : 'light')
+  const onTheme = () => { dark = nativeTheme.shouldUseDarkColors; win?.webContents.send('theme', theme()) }
+  nativeTheme.on('updated', onTheme)
+  win.on('closed', () => nativeTheme.off('updated', onTheme))
+  win.on('closed', () => (win = null))
+  if (process.env.ELECTRON_RENDERER_URL) {
+    win.loadURL(`${process.env.ELECTRON_RENDERER_URL}?theme=${theme()}`)
+    win.webContents.on('console-message', (e) => console.log('[renderer]', e.message))
+  } else {
+    win.loadFile(join(__dirname, '../renderer/index.html'), { query: { theme: theme() } })
+  }
+}
+
+ipcMain.handle('meetings:list', () => meetings.list())
+
+ipcMain.handle('meetings:update', (_e, id: unknown, patch: { title?: unknown; notes?: unknown }) => {
+  if (!meetings.validId(id)) throw new Error('Unknown meeting')
+  const clean: { title?: string; notes?: string } = {}
+  if (typeof patch?.title === 'string') clean.title = patch.title.slice(0, 200)
+  if (typeof patch?.notes === 'string') clean.notes = patch.notes
+  return meetings.update(id, clean)
+})
+
+ipcMain.handle('rec:start', async () => {
+  if (recorder) throw new Error('A meeting is already being recorded.')
+  const m = meetings.create()
+  const r = new Recorder(m.id, meetings.dir(m.id),
+    (l) => win?.webContents.send('rec:levels', l),
+    (msg) => win?.webContents.send('rec:problem', msg))
+  try {
+    await r.start()
+  } catch (e) {
+    meetings.remove(m.id)
+    throw e
+  }
+  recorder = r
+  return m
+})
+
+ipcMain.handle('rec:stop', () => stopRecording())
+
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) app.quit()
+app.on('second-instance', () => {
+  if (win?.isMinimized()) win.restore()
+  win?.focus()
+})
+
+app.whenReady().then(async () => {
+  dark = (await portalPrefersDark()) ?? nativeTheme.shouldUseDarkColors
+  Menu.setApplicationMenu(null)
+  protocol.handle('nt', (req) => serveAudio(req.url, req.headers.get('range')))
+  meetings.recoverInterrupted()
+  createWindow()
+})
+
+// Never lose a recording on quit: finalise the files first, then exit.
+let finalising = false
+app.on('before-quit', (e) => {
+  if (!recorder || finalising) return
+  e.preventDefault()
+  finalising = true
+  stopRecording().finally(() => app.quit())
+})
+app.on('window-all-closed', () => app.quit())
