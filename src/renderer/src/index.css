@@ -66,10 +66,16 @@ body {
 }
 input, textarea, [data-selectable] { user-select: text; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 6px; }
+input:focus-visible, textarea:focus-visible { outline: none; } /* borderless writing surfaces: the caret is the focus cue */
 
 @keyframes rise { from { transform: translateY(16px); opacity: 0 } to { transform: none; opacity: 1 } }
 @keyframes breathe { 50% { opacity: .35 } }
+@keyframes shimmer { to { background-position: -200% 0 } }
+@keyframes tx-in { from { opacity: 0 } }
+.shimmer { background: linear-gradient(90deg, var(--line), var(--card), var(--line)); background-size: 200% 100%; }
 @media (prefers-reduced-motion: no-preference) {
   .rise { animation: rise .32s cubic-bezier(.2, .8, .2, 1) both; }
   .breathe { animation: breathe 1.6s ease-in-out infinite; }
+  .shimmer { animation: shimmer 1.4s linear infinite; }
+  .tx-in { animation: tx-in .35s ease-out both; }
 }

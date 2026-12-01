@@ -1,4 +1,4 @@
-import { closeSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync, writeSync } from 'node:fs'
 
 export const RATE = 16000 // 16 kHz mono s16: what whisper.cpp wants, no resampling later
 const HEADER = 44
@@ -49,4 +49,13 @@ export function mixWavs(a: string, b: string, out: string): number {
   }
   writeFileSync(out, Buffer.concat([wavHeader(n * 2), Buffer.from(mixed.buffer)]))
   return Math.round((n * 1000) / RATE)
+}
+
+/** Reads `count` samples starting at `start` from a mono s16 WAV, for re-transcribing a clip. */
+export function readSamples(path: string, start: number, count: number): Int16Array {
+  const buf = Buffer.alloc(count * 2)
+  const fd = openSync(path, 'r')
+  const got = readSync(fd, buf, 0, buf.length, HEADER + start * 2)
+  closeSync(fd)
+  return new Int16Array(buf.buffer, buf.byteOffset, got >> 1)
 }

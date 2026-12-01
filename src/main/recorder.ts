@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, openSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
+import { Chunker, type Clip } from './chunker'
 import { RATE, wavHeader } from './wav'
-import type { Levels } from '../shared/types'
+import type { Levels, Track as TrackName } from '../shared/types'
 
 const FORMAT = ['--rate', String(RATE), '--channels', '1', '--format', 's16']
 // Mic = default source. System audio = the default sink's monitor, i.e. everything the speakers play.
@@ -34,7 +35,10 @@ class Track {
   private live = false
   peak = 0
 
-  constructor(path: string, args: readonly string[], onDied: () => void) {
+  private chunker: Chunker
+
+  constructor(path: string, args: readonly string[], onDied: () => void, onClip: (c: Clip) => void) {
+    this.chunker = new Chunker(onClip)
     this.fd = openSync(path, 'w')
     writeSync(this.fd, wavHeader(0))
     this.proc = spawn('pw-record', [...FORMAT, ...args, '-'], { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -54,6 +58,7 @@ class Track {
       writeSync(this.fd, b)
       this.bytes += b.length
       this.peak = Math.max(this.peak, loudness(b))
+      this.chunker.feed(b)
     })
     this.started.catch(() => {}) // the caller awaits it; this just keeps Node from flagging it as unhandled
     this.proc.once('close', () => { if (this.live && !this.stopping) onDied() })
@@ -67,6 +72,7 @@ class Track {
     await this.exited
     writeSync(this.fd, wavHeader(this.bytes & ~1), 0, 44, 0)
     closeSync(this.fd)
+    this.chunker.flush() // the last words before Stop
   }
 }
 
@@ -78,14 +84,15 @@ export class Recorder {
     readonly id: string,
     private readonly dir: string,
     private readonly onLevels: (l: Levels) => void,
-    private readonly onProblem: (message: string) => void
+    private readonly onProblem: (message: string) => void,
+    private readonly onClip: (track: TrackName, clip: Clip) => void
   ) {}
 
   async start(): Promise<void> {
     const died = (what: string) => () => this.onProblem(`${what} capture stopped unexpectedly. The rest of the meeting is still being recorded.`)
     const t = {
-      you: new Track(join(this.dir, 'you.wav'), SOURCES.you, died('Microphone')),
-      them: new Track(join(this.dir, 'them.wav'), SOURCES.them, died('System audio'))
+      you: new Track(join(this.dir, 'you.wav'), SOURCES.you, died('Microphone'), (c) => this.onClip('you', c)),
+      them: new Track(join(this.dir, 'them.wav'), SOURCES.them, died('System audio'), (c) => this.onClip('them', c))
     }
     this.tracks = t
     const timeout = new Promise<never>((_, rej) =>

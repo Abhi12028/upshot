@@ -3,8 +3,12 @@ import { execFile } from 'node:child_process'
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
+import * as ai from './ai'
 import * as meetings from './meetings'
+import * as secrets from './secrets'
 import { Recorder } from './recorder'
+import * as speech from './speech'
+import * as transcripts from './transcripts'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'nt', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }
@@ -12,6 +16,7 @@ protocol.registerSchemesAsPrivileged([
 
 let win: BrowserWindow | null = null
 let recorder: Recorder | null = null
+let live: ReturnType<typeof transcripts.startLive> | null = null
 let dark = false
 
 /** Electron only learns the desktop's dark-mode setting ~0.5 s after launch on Linux, which paints a
@@ -43,10 +48,12 @@ function serveAudio(url: string, range: string | null): Response {
 
 async function stopRecording() {
   if (!recorder) return null
-  const r = recorder
-  recorder = null
+  const r = recorder, l = live
+  recorder = live = null
   await r.stop()
-  return meetings.finish(r.id)
+  const m = meetings.finish(r.id)
+  l?.finish() // transcript catches up, then the accuracy pass runs in the background
+  return m
 }
 
 function createWindow() {
@@ -85,9 +92,11 @@ ipcMain.handle('meetings:update', (_e, id: unknown, patch: { title?: unknown; no
 ipcMain.handle('rec:start', async () => {
   if (recorder) throw new Error('A meeting is already being recorded.')
   const m = meetings.create()
+  const l = transcripts.startLive(m.id)
   const r = new Recorder(m.id, meetings.dir(m.id),
-    (l) => win?.webContents.send('rec:levels', l),
-    (msg) => win?.webContents.send('rec:problem', msg))
+    (lv) => win?.webContents.send('rec:levels', lv),
+    (msg) => win?.webContents.send('rec:problem', msg),
+    (track, clip) => l.clip(track, clip))
   try {
     await r.start()
   } catch (e) {
@@ -95,10 +104,43 @@ ipcMain.handle('rec:start', async () => {
     throw e
   }
   recorder = r
+  live = l
   return m
 })
 
 ipcMain.handle('rec:stop', () => stopRecording())
+
+ipcMain.handle('tx:get', (_e, id: unknown) => {
+  if (!meetings.validId(id)) throw new Error('Unknown meeting')
+  return transcripts.get(id)
+})
+const TEMPLATES = ['general', 'one_on_one', 'sales', 'standup'] as const
+ipcMain.handle('ai:get', (_e, id: unknown) => {
+  if (!meetings.validId(id)) throw new Error('Unknown meeting')
+  return ai.get(id)
+})
+ipcMain.handle('ai:generate', (_e, id: unknown, template: unknown) => {
+  if (!meetings.validId(id)) throw new Error('Unknown meeting')
+  ai.generate(id, TEMPLATES.find((t) => t === template))
+})
+ipcMain.handle('ai:done', (_e, id: unknown, index: unknown, done: unknown) => {
+  if (!meetings.validId(id) || typeof index !== 'number' || typeof done !== 'boolean') throw new Error('Bad request')
+  ai.setDone(id, index, done)
+})
+ipcMain.handle('settings:get', () => {
+  const k = secrets.apiKey()
+  return { hasKey: !!k, keySource: k?.source ?? null, keyring: secrets.keyring() }
+})
+ipcMain.handle('settings:key', (_e, key: unknown) => {
+  if (key !== null && (typeof key !== 'string' || !/^sk-ant-[\w-]{20,}$/.test(key.trim())))
+    throw new Error('That doesn\'t look like a Claude API key. Keys start with "sk-ant-".')
+  secrets.setApiKey(key === null ? null : key.trim())
+})
+
+ipcMain.handle('tx:transcribe', (_e, id: unknown) => {
+  if (!meetings.validId(id)) throw new Error('Unknown meeting')
+  transcripts.transcribeRecording(id)
+})
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) app.quit()
@@ -111,8 +153,13 @@ app.whenReady().then(async () => {
   dark = (await portalPrefersDark()) ?? nativeTheme.shouldUseDarkColors
   Menu.setApplicationMenu(null)
   protocol.handle('nt', (req) => serveAudio(req.url, req.headers.get('range')))
-  meetings.recoverInterrupted()
+  transcripts.onUpdate((id, state) => win?.webContents.send('tx:update', id, state))
+  ai.onUpdate((id, state) => win?.webContents.send('ai:update', id, state))
+  // write AI notes as soon as a transcript is usable, if Claude is connected and none exist yet
+  transcripts.onFinished((id) => { if (secrets.apiKey() && !ai.get(id).notes) ai.generate(id) })
+  const interrupted = meetings.recoverInterrupted()
   createWindow()
+  transcripts.resume(interrupted)
 })
 
 // Never lose a recording on quit: finalise the files first, then exit.
@@ -124,3 +171,4 @@ app.on('before-quit', (e) => {
   stopRecording().finally(() => app.quit())
 })
 app.on('window-all-closed', () => app.quit())
+app.on('will-quit', () => speech.shutdown()) // never leave a whisper-server running

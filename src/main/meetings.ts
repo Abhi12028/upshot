@@ -48,12 +48,15 @@ export function finish(id: string, endedAt = Date.now()): Meeting | null {
   return update(id, { status: 'done', endedAt, durationMs })
 }
 
-/** A meeting still marked "recording" at launch means the app was killed mid-call: salvage it. */
-export function recoverInterrupted() {
+/** A meeting still marked "recording" at launch means the app was killed mid-call: salvage it.
+ *  Returns the salvaged ids so their transcripts can be rebuilt. */
+export function recoverInterrupted(): string[] {
+  const salvaged: string[] = []
   for (const m of list()) {
     if (m.status !== 'recording') continue
     const d = dir(m.id)
     for (const f of ['you.wav', 'them.wav']) if (existsSync(join(d, f))) repairHeader(join(d, f))
-    try { finish(m.id) } catch { remove(m.id) } // no audio at all: nothing to keep
+    try { finish(m.id); salvaged.push(m.id) } catch { remove(m.id) } // no audio at all: nothing to keep
   }
+  return salvaged
 }
