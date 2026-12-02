@@ -1,43 +1,101 @@
 @import "tailwindcss";
 
-/* Graphite neutrals with a faint warm bias; one signal colour, reserved for "recording". */
+/* Upshot · Olive Grove. Calm neutral surfaces; every colour has one job:
+   primary = actions + "You", rec = recording only, ai = Claude, them = the other side, due = dates, done = finished. */
 :root {
-  --canvas: #fafaf9;
-  --panel: #f2f1ef;
-  --card: #ffffff;
-  --ink: #1b1a19;
-  --sub: #6e6b67;
-  --faint: #a19d98;
-  --line: #e5e3e0;
-  --rec: #e5484d;
-  --rec-soft: #fdecec;
+  --canvas: #F7F5EE;
+  --panel: #EFECE2;
+  --card: #FFFFFF;
+  --line: #E4E0D3;
+  --line-soft: #ECE8DC;
+  --ink: #1C1E15;
+  --sub: #5E604F;
+  --faint: #6E705E;
+  --primary: #5B6B2E;
+  --primary-ink: #45521F;
+  --primary-soft: #EEF1DF;
+  --on-primary: #FFFFFF;
+  --rec: #D2452C;
+  --rec-strong: #B8391F;
+  --on-rec: #FFFFFF;
+  --rec-soft: #FBE9E3;
+  --rec-ink: #9A2F18;
+  --ai: #7A5C9E;
+  --ai-soft: #F2EDF7;
+  --ai-ink: #5E4580;
+  --them: #2F7D6D;
+  --them-soft: #E3F0EC;
+  --them-ink: #21594E;
+  --due-soft: #F8EED8;
+  --due-ink: #7A5208;
+  --done: #3F8A3A;
+  --done-soft: #E6F1E2;
+  --done-ink: #2C6328;
 }
-/* Theme comes from the main process on load (data-theme), so the first frame is already right;
+/* Night Olive. Theme comes from the main process on load (data-theme), so the first frame is already right;
    the media query is only a fallback. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --canvas: #161616;
-    --panel: #1c1c1b;
-    --card: #222221;
-    --ink: #ecebe9;
-    --sub: #9d9a95;
-    --faint: #6c6965;
-    --line: #2d2d2b;
-    --rec: #ff5c61;
-    --rec-soft: #3a1d1e;
+    --canvas: #14160F;
+    --panel: #191C13;
+    --card: #1E2117;
+    --line: #30352A;
+    --line-soft: #272B21;
+    --ink: #EEF0E4;
+    --sub: #A7AC96;
+    --faint: #8A8F7A;
+    --primary: #B5C452;
+    --primary-ink: #CFDB7A;
+    --primary-soft: #2A2F1A;
+    --on-primary: #14160F;
+    --rec: #FF6A4D;
+    --rec-strong: #E5503A;
+    --on-rec: #14160F;
+    --rec-soft: #3A1E17;
+    --rec-ink: #FF9A85;
+    --ai: #B39DFF;
+    --ai-soft: #29233A;
+    --ai-ink: #C9B9FF;
+    --them: #5CC8B0;
+    --them-soft: #18302A;
+    --them-ink: #86DCC8;
+    --due-soft: #3A2E14;
+    --due-ink: #F1C978;
+    --done: #8BC34A;
+    --done-soft: #1F2E15;
+    --done-ink: #AEDB7A;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --canvas: #161616;
-  --panel: #1c1c1b;
-  --card: #222221;
-  --ink: #ecebe9;
-  --sub: #9d9a95;
-  --faint: #6c6965;
-  --line: #2d2d2b;
-  --rec: #ff5c61;
-  --rec-soft: #3a1d1e;
+  --canvas: #14160F;
+  --panel: #191C13;
+  --card: #1E2117;
+  --line: #30352A;
+  --line-soft: #272B21;
+  --ink: #EEF0E4;
+  --sub: #A7AC96;
+  --faint: #8A8F7A;
+  --primary: #B5C452;
+  --primary-ink: #CFDB7A;
+  --primary-soft: #2A2F1A;
+  --on-primary: #14160F;
+  --rec: #FF6A4D;
+  --rec-strong: #E5503A;
+  --on-rec: #14160F;
+  --rec-soft: #3A1E17;
+  --rec-ink: #FF9A85;
+  --ai: #B39DFF;
+  --ai-soft: #29233A;
+  --ai-ink: #C9B9FF;
+  --them: #5CC8B0;
+  --them-soft: #18302A;
+  --them-ink: #86DCC8;
+  --due-soft: #3A2E14;
+  --due-ink: #F1C978;
+  --done: #8BC34A;
+  --done-soft: #1F2E15;
+  --done-ink: #AEDB7A;
   color-scheme: dark;
 }
 
@@ -45,13 +103,33 @@
   --color-canvas: var(--canvas);
   --color-panel: var(--panel);
   --color-card: var(--card);
+  --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
   --color-ink: var(--ink);
   --color-sub: var(--sub);
   --color-faint: var(--faint);
-  --color-line: var(--line);
+  --color-primary: var(--primary);
+  --color-primary-ink: var(--primary-ink);
+  --color-primary-soft: var(--primary-soft);
+  --color-on-primary: var(--on-primary);
   --color-rec: var(--rec);
+  --color-rec-strong: var(--rec-strong);
+  --color-on-rec: var(--on-rec);
   --color-rec-soft: var(--rec-soft);
-  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --color-rec-ink: var(--rec-ink);
+  --color-ai: var(--ai);
+  --color-ai-soft: var(--ai-soft);
+  --color-ai-ink: var(--ai-ink);
+  --color-them: var(--them);
+  --color-them-soft: var(--them-soft);
+  --color-them-ink: var(--them-ink);
+  --color-due-soft: var(--due-soft);
+  --color-due-ink: var(--due-ink);
+  --color-done: var(--done);
+  --color-done-soft: var(--done-soft);
+  --color-done-ink: var(--done-ink);
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
 }
 
 html, body, #root { height: 100%; }
@@ -60,22 +138,24 @@ body {
   background: var(--canvas);
   color: var(--ink);
   font-family: var(--font-sans);
-  font-feature-settings: "cv11", "ss01";
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 input, textarea, [data-selectable] { user-select: text; }
-:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 6px; }
+* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
 input:focus-visible, textarea:focus-visible { outline: none; } /* borderless writing surfaces: the caret is the focus cue */
 
 @keyframes rise { from { transform: translateY(16px); opacity: 0 } to { transform: none; opacity: 1 } }
 @keyframes breathe { 50% { opacity: .35 } }
 @keyframes shimmer { to { background-position: -200% 0 } }
 @keyframes tx-in { from { opacity: 0 } }
-.shimmer { background: linear-gradient(90deg, var(--line), var(--card), var(--line)); background-size: 200% 100%; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--rec) 55%, transparent) } 70%, 100% { box-shadow: 0 0 0 8px transparent } }
+.shimmer { background: linear-gradient(90deg, var(--line-soft), var(--card), var(--line-soft)); background-size: 200% 100%; }
 @media (prefers-reduced-motion: no-preference) {
   .rise { animation: rise .32s cubic-bezier(.2, .8, .2, 1) both; }
   .breathe { animation: breathe 1.6s ease-in-out infinite; }
+  .pulse { animation: pulse 1.6s ease-out infinite; }
   .shimmer { animation: shimmer 1.4s linear infinite; }
   .tx-in { animation: tx-in .35s ease-out both; }
 }

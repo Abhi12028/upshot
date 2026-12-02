@@ -1,27 +1,86 @@
-# NotesTaker for Linux
+<p align="center">
+  <img src="resources/icon-128.png" width="96" alt="Upshot icon">
+</p>
 
-AI meeting notes for Linux. Records your microphone and system audio (PipeWire), transcribes locally, summarises with Claude.
+<h1 align="center">Upshot</h1>
 
-## Run
+<p align="center"><b>The meeting's over. Here's the upshot.</b><br>
+AI meeting notes for Linux: records the call, transcribes it on your machine, and writes the notes.</p>
+
+---
+
+## What it does
+
+- **Records both sides of the call.** Your microphone and system audio are captured as two separate tracks through PipeWire, so it works with Meet, Zoom, Teams, Slack or anything else that plays sound.
+- **Transcribes locally.** Speech recognition runs on your CPU with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Audio never leaves your machine. No GPU, no compiler.
+  - *Live:* NVIDIA Parakeet TDT 0.6B v2, for a running transcript during the call.
+  - *Accuracy pass:* Cohere Transcribe, run after the call for the final transcript.
+- **Writes the notes with Claude.** Summary, decisions and action items, generated once the accuracy pass is done.
+- **Notices when a call starts.** Watches PipeWire for an active meeting and offers to record.
+- **Knows your calendar.** Paste a secret iCal link and Upshot shows what's next and names each recording after its event.
+- **Finds anything.** `Ctrl+K` searches every meeting's title, transcript and notes.
+
+## Requirements
+
+- Linux with PipeWire (`pw-record`): Ubuntu 22.10+, Fedora 34+, and most current distros.
+- Node.js 24+ and npm.
+- About 2 GB of disk space for the speech models.
+- A Claude API key for AI notes (optional; recording and transcription work without one).
+
+## Get started
 
 ```sh
+git clone git@github.com:Abhi12028/upshot.git
+cd upshot
 npm install
-npm run dev      # development with hot reload
-npm test         # audio file checks
-npm run build
+./scripts/setup-models.sh   # one-time, ~2 GB: Parakeet (live) + Cohere Transcribe (accuracy)
+npm run dev
 ```
 
-Requires PipeWire (`pw-record`), standard on Ubuntu 22.10+, Fedora 34+.
+## Setup inside the app
 
-## Speech engine (one-time)
+Open Settings with `Ctrl+,`.
 
-```sh
-./scripts/setup-whisper.sh                      # builds whisper.cpp, downloads small.en
-MODEL=base.en-q5_1 ./scripts/setup-whisper.sh   # live-transcription model
+| Setting | How |
+| --- | --- |
+| **Claude API key** | Paste your key. It is stored encrypted in the system keyring. `ANTHROPIC_API_KEY` in the environment also works. |
+| **Calendar** | Paste your calendar's secret iCal address. Google Calendar: Settings → your calendar → *Secret address in iCal format*. |
+
+## Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl+K` | Search all meetings |
+| `Ctrl+,` | Settings |
+
+## Scripts
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Run with hot reload |
+| `npm run build` | Production build into `out/` |
+| `npm start` | Preview the production build |
+| `npm test` | WAV, chunker and calendar checks |
+| `npm run typecheck` | TypeScript check |
+
+## Project layout
+
+```
+src/
+  main/        Electron main process: recording, speech worker, AI notes, calendar, search, secrets
+  preload/     Safe bridge between main and renderer
+  renderer/    React + Tailwind UI
+  shared/      Types shared by both sides
+scripts/       Model download and icon generation
+resources/     App icons
 ```
 
-Optional GPU acceleration: `sudo apt install libvulkan-dev glslc`, then `rm -rf vendor/whisper/build` and rerun the script.
+`models/` and `vendor/` are downloaded locally and are not committed.
 
-## AI notes
+## Privacy
 
-Add a Claude API key in Settings (`Ctrl+,`). It is stored encrypted in the system keyring. `ANTHROPIC_API_KEY` in the environment also works.
+Audio and transcripts stay on your computer. The only network calls are the Claude API (when generating notes, sending the transcript text) and your calendar's iCal link.
+
+## Status
+
+Personal project, under active development. Packaged builds (AppImage/deb) with first-run model download are next.

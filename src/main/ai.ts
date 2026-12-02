@@ -71,7 +71,13 @@ function friendly(e: unknown): string {
   if (e instanceof Anthropic.PermissionDeniedError) return 'This API key doesn\'t have access to Claude Opus 5.5.'
   if (e instanceof Anthropic.RateLimitError) return 'Claude is busy or the account hit its rate limit. Try again in a minute.'
   if (e instanceof Anthropic.APIConnectionError) return 'Couldn\'t reach Claude. Check your internet connection and try again.'
-  if (e instanceof Anthropic.APIError) return `Claude returned an error (${e.status}). Try again.`
+  if (e instanceof Anthropic.APIError) {
+    // the API's own explanation is the useful part (billing, bad request); show it instead of a bare status code
+    const reason = (e.error as { error?: { message?: string } } | undefined)?.error?.message
+    if (reason && /credit balance/i.test(reason))
+      return 'Your Anthropic account has no API credits. Add credits at console.anthropic.com under Plans & Billing, then click Generate notes again.'
+    return reason ? `Claude couldn't write the notes: ${reason}` : `Claude returned an error (${e.status}). Try again.`
+  }
   return (e as Error).message
 }
 
@@ -98,7 +104,8 @@ export async function generate(id: string, template: Template = load(id)?.templa
       output_config: { effort: 'medium', format: betaZodOutputFormat(Schema) },
       messages: [{
         role: 'user',
-        content: `Meeting type: ${TEMPLATES[template]}\nMeeting date: ${new Date(m.startedAt).toDateString()}\n\n` +
+        content: `Meeting type: ${TEMPLATES[template]}\nMeeting date: ${new Date(m.startedAt).toDateString()}\n` +
+          (m.attendees?.length ? `Invited (from the calendar; "Them" is one or more of these people): ${m.attendees.join(', ')}\n` : '') + '\n' +
           `<user_notes>\n${m.notes.trim() || '(no notes taken)'}\n</user_notes>\n\n<transcript>\n${transcript || '(no transcript)'}\n</transcript>`
       }]
     })

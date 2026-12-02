@@ -2,20 +2,18 @@ import { closeSync, openSync, readFileSync, readSync, renameSync, writeFileSync 
 import { join } from 'node:path'
 import { Chunker, type Clip } from './chunker'
 import * as meetings from './meetings'
-import { boost, transcribe } from './speech'
+import { boost, modelProblem, transcribe, type Segment } from './speech'
 import { readSamples } from './wav'
-import { engineProblem, type Segment } from './whisper'
 import type { Line, ModelName, Track, Transcript, TxClip, TxState, TxStatus } from '../shared/types'
 
-const LIVE: ModelName = 'base.en' // 3x faster than real time on a throttled 4-core laptop
-const FINAL: ModelName = 'small.en' // noticeably more accurate; runs after the call
+const LIVE: ModelName = 'parakeet' // 12x faster than real time on a throttled 4-core laptop, punctuated
+const FINAL: ModelName = 'cohere' // cleanest transcript we measured on real meetings; ~3.5x real time
 const MS_PER_SAMPLE = 1 / 16 // 16 kHz
 
 let notify: (id: string, s: TxState) => void = () => {}
 export const onUpdate = (fn: typeof notify) => { notify = fn }
 let finished: (id: string) => void = () => {}
-/** Fires as soon as a meeting has a usable transcript: right after a live call drains (the accuracy
- *  pass then continues in the background), or when a recording has been transcribed from scratch. */
+/** Fires when a meeting's final, accurate transcript is ready (AI notes are written from it). */
 export const onFinished = (fn: typeof finished) => { finished = fn }
 
 const sessions = new Map<string, Session>()
@@ -27,9 +25,9 @@ function load(id: string): Transcript | null {
 
 /* ---------- filters ---------- */
 
-// Whisper's stock inventions on noise or music; real speech rarely produces exactly these.
-const JUNK = /^(\[[^\]]*\]|\([^)]*\)|[♪♫\s]+|you\.?|\.+|-+|thanks for watching!?|subtitles by .*|thank you for watching\.?)$/i
-const keep = (s: Segment) => !!s.text && !JUNK.test(s.text) && !(s.noSpeech > 0.6 && s.logprob < -1)
+// Stock inventions on noise or music; real speech rarely produces exactly these.
+const JUNK = /^(\[[^\]]*\]|\([^)]*\)|[♪♫\s]+|\.+|-+|thanks for watching!?|subtitles by .*)$/i
+const keep = (s: Segment) => !!s.text && !JUNK.test(s.text)
 
 const words = (s: string) => s.toLowerCase().match(/[a-z0-9']+/g) ?? []
 /** On speakers (no headphones) the mic hears the other side too; that copy on the You track is an echo. */
@@ -72,22 +70,12 @@ class Session {
     return c
   }
 
-  /** Context for whisper: what this speaker said just before the clip. Never the clip's own earlier
-   *  (live) text, or whisper copies its rough style: no capitals, no punctuation. */
-  private prompt(clip: TxClip) {
-    for (let i = this.t.lines.length - 1; i >= 0; i--) {
-      const l = this.t.lines[i]
-      if (l.track === clip.track && l.clipId !== clip.id && l.startMs < clip.startMs) return l.text.slice(-200)
-    }
-    return ''
-  }
-
   /** Replaces a clip's lines with fresh engine output (live pass, then again after the accuracy pass). */
   private apply(clip: TxClip, segs: Segment[]) {
     let lines = this.t.lines.filter((l) => l.clipId !== clip.id)
     let prev = ''
     for (const s of segs) {
-      // whisper sometimes loops on audio cut mid-word: a repeated line, or one timed past the clip's end
+      // models can loop on audio cut mid-word: a repeated line, or one timed past the clip's end
       if (!keep(s) || s.text === prev || clip.startMs + s.start * 1000 >= clip.endMs) continue
       prev = s.text
       const line: Line = { clipId: clip.id, track: clip.track, startMs: clip.startMs + Math.round(s.start * 1000), endMs: clip.startMs + Math.round(s.end * 1000), text: s.text }
@@ -98,37 +86,60 @@ class Session {
     this.t.lines = lines.sort((a, b) => a.startMs - b.startMs)
   }
 
-  async run(clip: TxClip, pcm: Int16Array, model: ModelName, priority: number) {
+  private pcm(c: TxClip) {
+    return readSamples(join(meetings.dir(this.id), `${c.track}.wav`), Math.round(c.startMs / MS_PER_SAMPLE), Math.round((c.endMs - c.startMs) / MS_PER_SAMPLE))
+  }
+
+  /** Recordings with no live transcript get a quick Parakeet pass first (12x real time), as the noise gate. */
+  private async gate() {
+    for (const c of this.t.clips) await this.run(c, this.pcm(c), LIVE, 1)
+  }
+
+  /** Returns false if the engine failed (the clip keeps its previous lines). */
+  async run(clip: TxClip, pcm: Int16Array, model: ModelName, priority: number): Promise<boolean> {
     try {
-      const segs = await transcribe(model, pcm, { priority, prompt: () => this.prompt(clip) })
+      const segs = await transcribe(model, pcm, priority)
       this.apply(clip, segs)
       this.save()
+      return true
     } catch (e) {
       this.set({ message: (e as Error).message })
+      return false
     }
   }
 
   /** Re-runs every clip with the accurate model, reading audio back from the saved tracks. */
   async pass(phase: 'refining' | 'transcribing') {
-    const problem = engineProblem(FINAL)
-    if (problem) return this.set({ phase: 'idle', message: phase === 'transcribing' ? problem : undefined })
-    const clips = [...this.t.clips].sort((a, b) => a.startMs - b.startMs)
-    this.set({ phase, done: 0, total: clips.length, message: undefined })
+    const problem = modelProblem(FINAL)
+    if (problem) {
+      this.set({ phase: 'idle', message: phase === 'transcribing' ? problem : undefined })
+      if (phase === 'refining') finished(this.id) // no accurate model: notes come from the live transcript
+      return
+    }
+    // Cohere, like Whisper, can invent "Thank you." on a noise blip. Parakeet almost never does, so it is
+    // the gate: only clips where the live model heard words get the accuracy pass.
+    if (phase === 'transcribing') await this.gate()
+    const heard = new Set(this.t.lines.map((l) => l.clipId))
+    const clips = this.t.clips.filter((c) => heard.has(c.id)).sort((a, b) => a.startMs - b.startMs)
+    const totalMs = clips.reduce((n, c) => n + c.endMs - c.startMs, 0)
+    this.set({ phase, done: 0, total: clips.length, etaSec: undefined, message: undefined })
     const release = boost()
+    const t0 = Date.now()
+    let doneMs = 0, failed = 0
     try {
       for (const [i, c] of clips.entries()) {
-        const pcm = readSamples(join(meetings.dir(this.id), `${c.track}.wav`), Math.round(c.startMs / MS_PER_SAMPLE), Math.round((c.endMs - c.startMs) / MS_PER_SAMPLE))
-        await this.run(c, pcm, FINAL, 1)
-        this.set({ done: i + 1 })
+        if (!(await this.run(c, this.pcm(c), FINAL, 1))) failed++
+        doneMs += c.endMs - c.startMs
+        // time left = remaining speech x the speed measured so far in this pass
+        this.set({ done: i + 1, etaSec: Math.round(((totalMs - doneMs) * (Date.now() - t0)) / Math.max(doneMs, 1) / 1000) })
       }
     } finally {
       release()
     }
-    this.t.model = FINAL
-    this.t.refined = true
-    this.save()
-    this.set({ phase: 'idle', done: 0, total: 0 })
-    if (phase === 'transcribing') finished(this.id)
+    // only call it refined if the engine actually ran; otherwise the next launch tries again
+    if (!failed || failed < clips.length) { this.t.model = FINAL; this.t.refined = true; this.save() }
+    this.set({ phase: 'idle', done: 0, total: 0, etaSec: undefined })
+    finished(this.id)
   }
 }
 
@@ -144,9 +155,9 @@ export function get(id: string): TxState {
 export function startLive(id: string) {
   const s = new Session(id)
   s.save()
-  const problem = engineProblem(LIVE)
+  const problem = modelProblem(LIVE)
   s.set({ phase: 'live', message: problem ?? undefined })
-  const inflight = new Set<Promise<void>>()
+  const inflight = new Set<Promise<unknown>>()
 
   return {
     clip(track: Track, clip: Clip) {
@@ -161,8 +172,7 @@ export function startLive(id: string) {
       s.set({ phase: 'finishing' })
       while (inflight.size) await Promise.allSettled([...inflight])
       s.save()
-      finished(id) // notes don't wait for the accuracy pass; live text is good enough for Claude
-      await s.pass('refining')
+      await s.pass('refining') // AI notes follow once the accurate transcript is ready
     }
   }
 }

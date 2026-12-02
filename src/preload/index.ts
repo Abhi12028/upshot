@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { AiState, Levels, Meeting, Settings, Template, TxState } from '../shared/types'
+import type { AiState, CalState, DetectEvent, Levels, Meeting, SearchHit, Settings, Template, TxState } from '../shared/types'
 
 const listen = <T>(channel: string) => (cb: (value: T) => void) => {
   const handler = (_e: IpcRendererEvent, v: T) => cb(v)
@@ -32,7 +32,14 @@ const api = {
     return () => { ipcRenderer.removeListener('ai:update', handler) }
   },
   getSettings: (): Promise<Settings> => ipcRenderer.invoke('settings:get'),
-  setApiKey: (key: string | null): Promise<void> => ipcRenderer.invoke('settings:key', key)
+  setApiKey: (key: string | null): Promise<void> => ipcRenderer.invoke('settings:key', key),
+  getCalendar: (): Promise<CalState> => ipcRenderer.invoke('cal:get'),
+  setCalendarLink: (link: string | null): Promise<CalState> => ipcRenderer.invoke('cal:link', link),
+  onCalendar: listen<CalState>('cal:update'),
+  search: (q: string): Promise<SearchHit[]> => ipcRenderer.invoke('search', q),
+  onDetect: listen<DetectEvent>('detect'),
+  dismissDetect: (): Promise<void> => ipcRenderer.invoke('detect:dismiss'),
+  onCommand: listen<'start' | 'stop'>('command')
 }
 
 contextBridge.exposeInMainWorld('api', api)
